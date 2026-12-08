@@ -1,42 +1,16 @@
-import { CreateScheduleCommand, SchedulerClient } from "@aws-sdk/client-scheduler";
-import { AssumeRoleCommand, STSClient } from "@aws-sdk/client-sts";
+import { CreateScheduleCommand, GetScheduleCommand, ListSchedulesCommand } from "@aws-sdk/client-scheduler";
 import { NextRequest, NextResponse } from "next/server";
-import { requireStorageUser } from "@/lib/storage/http";
-
-const AWS_REGION = process.env.AWS_REGION ?? "us-west-2";
-const sts = new STSClient({ region: AWS_REGION });
-
-const SES_TARGET_ARN = "arn:aws:scheduler:::aws-sdk:ses:sendEmail";
-
-async function getSchedulerClient(stsClient: STSClient): Promise<SchedulerClient> {
-  const roleArn = process.env.EVENTBRIDGE_CONTROL_ROLE_ARN;
-
-  if (!roleArn) {
-    throw new Error(
-      "Missing required environment variable: EVENTBRIDGE_CONTROL_ROLE_ARN"
-    );
-  }
-
-  const { Credentials: credentials } = await stsClient.send(
-    new AssumeRoleCommand({
-      RoleArn: roleArn,
-      RoleSessionName: "hartnell-mailing-hub-eventbridge",
-    })
-  );
-
-  if (!credentials || !credentials.AccessKeyId || !credentials.SecretAccessKey || !credentials.SessionToken) {
-    throw new Error("Credentials not found for EventBridge Scheduler.");
-  }
-
-  return new SchedulerClient({
-    region: AWS_REGION,
-    credentials: {
-      accessKeyId: credentials.AccessKeyId,
-      secretAccessKey: credentials.SecretAccessKey,
-      sessionToken: credentials.SessionToken,
-    },
-  });
-}
+import { json, requireStorageUser } from "@/lib/storage/http";
+import {
+  createScheduleName,
+  dateFromScheduleExpression,
+  getSchedulerClient,
+  isOwnedSchedule,
+  scheduleExpression,
+  scheduleNamePrefix,
+  SCHEDULE_GROUP,
+  SES_TARGET_ARN,
+} from "@/lib/emailSchedules";
 
 function parseAddresses(value: unknown, fieldName: string): string[] {
   if (value === undefined) {
@@ -62,6 +36,133 @@ function parseAddresses(value: unknown, fieldName: string): string[] {
   });
 
   return addresses;
+}
+
+interface ScheduleTargetInput {
+  Source?: string;
+  Destination?: {
+    ToAddresses?: string[];
+    CcAddresses?: string[];
+    BccAddresses?: string[];
+  };
+  Message?: {
+    Subject?: { Data?: string; Charset?: string };
+    Body?: {
+      Html?: { Data?: string; Charset?: string };
+      Text?: { Data?: string; Charset?: string };
+    };
+  };
+}
+
+interface ScheduleDetails {
+  name: string;
+  scheduleArn?: string;
+  state?: string;
+  sendAt?: string;
+  subject: string;
+  recipientCount: number;
+}
+
+function parseTargetInput(input: string | undefined): ScheduleTargetInput {
+  if (!input) {
+    return {};
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(input);
+    return parsed && typeof parsed === "object"
+      ? (parsed as ScheduleTargetInput)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function scheduleDetails(
+  schedule: {
+    Name?: string;
+    Arn?: string;
+    State?: string;
+    ScheduleExpression?: string;
+    Target?: { Input?: string };
+  }
+): ScheduleDetails | undefined {
+  if (!schedule.Name) {
+    return undefined;
+  }
+
+  const input = parseTargetInput(schedule.Target?.Input);
+  const destination = input.Destination;
+  const recipientCount = [
+    ...(destination?.ToAddresses ?? []),
+    ...(destination?.CcAddresses ?? []),
+    ...(destination?.BccAddresses ?? []),
+  ].length;
+
+  return {
+    name: schedule.Name,
+    scheduleArn: schedule.Arn,
+    state: schedule.State,
+    sendAt: schedule.ScheduleExpression
+      ? dateFromScheduleExpression(schedule.ScheduleExpression)
+      : undefined,
+    subject: input.Message?.Subject?.Data ?? "No subject",
+    recipientCount,
+  };
+}
+
+async function listUserSchedules(subject: string): Promise<ScheduleDetails[]> {
+  const scheduler = await getSchedulerClient();
+  const names: string[] = [];
+  let nextToken: string | undefined;
+
+  do {
+    const response = await scheduler.send(
+      new ListSchedulesCommand({
+        GroupName: SCHEDULE_GROUP,
+        NamePrefix: scheduleNamePrefix(subject),
+        NextToken: nextToken,
+      })
+    );
+
+    for (const summary of response.Schedules ?? []) {
+      if (summary.Name && isOwnedSchedule(subject, summary.Name)) {
+        names.push(summary.Name);
+      }
+    }
+
+    nextToken = response.NextToken;
+  } while (nextToken);
+
+  const schedules = await Promise.all(
+    names.map((name) =>
+      scheduler.send(
+        new GetScheduleCommand({
+          GroupName: SCHEDULE_GROUP,
+          Name: name,
+        })
+      )
+    )
+  );
+
+  return schedules
+    .map((schedule) => scheduleDetails(schedule))
+    .filter((schedule): schedule is ScheduleDetails => Boolean(schedule))
+    .sort((a, b) => (a.sendAt ?? "").localeCompare(b.sendAt ?? ""));
+}
+
+export async function GET(request: NextRequest) {
+  const user = await requireStorageUser(request);
+  if (user instanceof NextResponse) {
+    return user;
+  }
+
+  try {
+    return json({ schedules: await listUserSchedules(user.subject) });
+  } catch (error) {
+    console.error("Unable to list email schedules:", error);
+    return json({ error: "Unable to load scheduled emails." }, 502);
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -102,7 +203,6 @@ export async function POST(request: NextRequest) {
     const toAddresses = parseAddresses(to, "to");
     const ccAddresses = parseAddresses(cc, "cc");
     const bccAddresses = parseAddresses(bcc, "bcc");
-
     const totalRecipients = toAddresses.length + ccAddresses.length + bccAddresses.length;
 
     if (totalRecipients === 0) {
@@ -173,8 +273,7 @@ export async function POST(request: NextRequest) {
       };
     }
 
-    const scheduleName = `hartnell-email-${crypto.randomUUID()}`;
-    const scheduleExpression = sendDate.toISOString().replace(/\.\d{3}Z$/, "");
+    const scheduleName = createScheduleName(user.subject);
     const targetRoleArn = process.env.EVENTBRIDGE_TARGET_ROLE_ARN;
 
     if (!targetRoleArn) {
@@ -184,13 +283,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const scheduler = await getSchedulerClient(sts);
+    const scheduler = await getSchedulerClient();
 
     const result = await scheduler.send(
       new CreateScheduleCommand({
         Name: scheduleName,
-        GroupName: "email-schedules",
-        ScheduleExpression: `at(${scheduleExpression})`,
+        GroupName: SCHEDULE_GROUP,
+        ScheduleExpression: scheduleExpression(sendDate),
         ScheduleExpressionTimezone: "UTC",
         FlexibleTimeWindow: {
           Mode: "OFF",
@@ -215,7 +314,7 @@ export async function POST(request: NextRequest) {
       })
     );
 
-    return NextResponse.json({
+    return json({
       scheduled: true,
       scheduleName,
       scheduleArn: result.ScheduleArn,
