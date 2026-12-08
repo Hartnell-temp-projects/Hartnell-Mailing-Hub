@@ -67,6 +67,28 @@ interface ActiveFormats {
   highlightColor: string;
 }
 
+interface TemplateTypingFormats {
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  highlightColor: string;
+  fontSize: string;
+}
+
+interface TemplateTypingBoundary {
+  element: HTMLElement;
+  marker: HTMLElement;
+  caretMarker: HTMLElement;
+}
+
+const DEFAULT_TEMPLATE_TYPING_FORMATS: TemplateTypingFormats = {
+  bold: false,
+  italic: false,
+  underline: false,
+  highlightColor: "",
+  fontSize: "",
+};
+
 const FontSize = Extension.create({
   name: "fontSize",
 
@@ -114,24 +136,34 @@ function escapeHtml(value: string) {
 
 function getEditableContent(value: string) {
   const trimmedValue = value.trim();
-  if (!trimmedValue) return "<p></p>";
+  if (!trimmedValue) {
+    return "<p></p>";
+  }
   if (FULL_DOCUMENT_PATTERN.test(trimmedValue)) {
     if (typeof DOMParser !== "undefined") {
       const document = new DOMParser().parseFromString(value, "text/html");
       const editableRegion = findEditableRegion(document);
-      if (editableRegion) return editableRegion.innerHTML || "<p></p>";
+      if (editableRegion) {
+        return editableRegion.innerHTML || "<p></p>";
+      }
     }
 
     const bodyMatch = value.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-    if (bodyMatch?.[1]) return bodyMatch[1];
+    if (bodyMatch?.[1]) {
+      return bodyMatch[1];
+    }
   }
-  if (/<[a-z][\s\S]*>/i.test(trimmedValue)) return value;
+  if (/<[a-z][\s\S]*>/i.test(trimmedValue)) {
+    return value;
+  }
   return `<p>${escapeHtml(value).replace(/\r?\n/g, "<br />")}</p>`;
 }
 
 function findEditableRegion(document: Document): HTMLElement | null {
   const markedRegion = document.querySelector<HTMLElement>("[data-editable-region='body']");
-  if (markedRegion) return markedRegion;
+  if (markedRegion) {
+    return markedRegion;
+  }
 
   const candidates = Array.from(document.querySelectorAll<HTMLElement>("main, article, section, td, div"))
     .filter((element) => element.querySelector("p, ul, ol, li") && !element.querySelector("table"));
@@ -146,7 +178,9 @@ function mergeEditableContent(source: string, content: string): string {
 
   const document = new DOMParser().parseFromString(source, "text/html");
   const editableRegion = findEditableRegion(document);
-  if (!editableRegion) return content;
+  if (!editableRegion) {
+    return content;
+  }
 
   editableRegion.innerHTML = content;
   return `<!doctype html>\n${document.documentElement.outerHTML}`;
@@ -154,6 +188,28 @@ function mergeEditableContent(source: string, content: string): string {
 
 function serializeTemplateDocument(document: Document) {
   const documentElement = document.documentElement.cloneNode(true) as HTMLElement;
+  documentElement.querySelectorAll("[data-template-caret-marker]").forEach((marker) => {
+    const parent = marker.parentNode;
+    if (!parent) return;
+
+    while (marker.firstChild) {
+      const child = marker.firstChild;
+      if (child.nodeType === Node.TEXT_NODE) {
+        child.textContent = child.textContent?.replace(/\u200B/g, "") || "";
+      }
+      parent.insertBefore(child, marker);
+    }
+    marker.remove();
+  });
+  documentElement.querySelectorAll("[data-template-typing-boundary]").forEach((marker) => marker.remove());
+  documentElement.querySelectorAll("*").forEach((element) => {
+    element.removeAttribute("data-template-typing-placeholder");
+    element.childNodes.forEach((child) => {
+      if (child.nodeType === Node.TEXT_NODE) {
+        child.textContent = child.textContent?.replace(/\u200B/g, "") || "";
+      }
+    });
+  });
   documentElement.querySelectorAll("[contenteditable], [spellcheck]").forEach((element) => {
     element.removeAttribute("contenteditable");
     element.removeAttribute("spellcheck");
@@ -162,10 +218,18 @@ function serializeTemplateDocument(document: Document) {
 }
 
 function getBlockStyle(editor: Editor) {
-  if (editor.isActive("heading", { level: 1 })) return "h1";
-  if (editor.isActive("heading", { level: 2 })) return "h2";
-  if (editor.isActive("heading", { level: 3 })) return "h3";
-  if (editor.isActive("blockquote")) return "blockquote";
+  if (editor.isActive("heading", { level: 1 })) {
+    return "h1";
+  }
+  if (editor.isActive("heading", { level: 2 })) {
+    return "h2";
+  }
+  if (editor.isActive("heading", { level: 3 })) {
+    return "h3";
+  }
+  if (editor.isActive("blockquote")) {
+    return "blockquote";
+  }
   return "p";
 }
 
@@ -194,8 +258,12 @@ function colorsMatch(first: string, second: string) {
   const normalizedFirst = normalize(first);
   const normalizedSecond = normalize(second);
 
-  if (normalizedFirst === normalizedSecond) return true;
-  if (!normalizedSecond.startsWith("#") || normalizedSecond.length !== 7) return false;
+  if (normalizedFirst === normalizedSecond) {
+    return true;
+  }
+  if (!normalizedSecond.startsWith("#") || normalizedSecond.length !== 7) {
+    return false;
+  }
 
   const red = parseInt(normalizedSecond.slice(1, 3), 16);
   const green = parseInt(normalizedSecond.slice(3, 5), 16);
@@ -222,11 +290,13 @@ function ToolbarButton({
   label,
   title,
   active = false,
+  onPointerDown,
   onClick,
 }: {
   label: string;
   title: string;
   active?: boolean;
+  onPointerDown?: () => void;
   onClick: () => void;
 }) {
   return (
@@ -235,7 +305,10 @@ function ToolbarButton({
       title={title}
       aria-label={title}
       aria-pressed={active}
-      onMouseDown={(event) => event.preventDefault()}
+      onPointerDown={(event) => {
+        event.preventDefault();
+        onPointerDown?.();
+      }}
       onClick={onClick}
       className={`rounded-md px-2.5 py-1.5 text-sm font-semibold transition-colors ${
         active ? "bg-rose-100 text-[#8c1d40] ring-1 ring-inset ring-rose-200" : "text-slate-600 hover:bg-white hover:text-[#8c1d40]"
@@ -247,10 +320,15 @@ function ToolbarButton({
 }
 
 export default function MessageEditor({ value, mode, onChange, isTemplate = false }: Props) {
+  const editorSelectionRef = useRef<{ from: number; to: number } | null>(null);
   const templateFrameRef = useRef<HTMLIFrameElement>(null);
   const templateRangeRef = useRef<Range | null>(null);
+  const templateTypingBoundaryRef = useRef<TemplateTypingBoundary | null>(null);
+  const templateTypingCommitTimeoutRef = useRef<number | null>(null);
   const templateSourceRef = useRef<string | null>(null);
+  const templateTypingFormatsRef = useRef<TemplateTypingFormats>(DEFAULT_TEMPLATE_TYPING_FORMATS);
   const [visualTemplateHtml, setVisualTemplateHtml] = useState<string | null>(null);
+  const [templateTypingFormats, setTemplateTypingFormats] = useState<TemplateTypingFormats>(DEFAULT_TEMPLATE_TYPING_FORMATS);
   const [fullDocumentView, setFullDocumentView] = useState<"html" | "visual">("visual");
   const [fontSizeMenuOpen, setFontSizeMenuOpen] = useState(false);
   const [blockStyleMenuOpen, setBlockStyleMenuOpen] = useState(false);
@@ -389,8 +467,22 @@ export default function MessageEditor({ value, mode, onChange, isTemplate = fals
     if (!editor) {
       return;
     }
+
+    const savedSelection = editorSelectionRef.current;
+    if (savedSelection) {
+      editor.commands.setTextSelection(savedSelection);
+    }
     runCommand(() => editor.chain().focus().insertContent(recipientVariable).run());
     setRecipientVariableMenuOpen(false);
+  };
+
+  const saveEditorSelection = () => {
+    if (!editor) {
+      return;
+    }
+
+    const { from, to } = editor.state.selection;
+    editorSelectionRef.current = { from, to };
   };
 
   const handleHtmlChange = (nextValue: string) => {
@@ -400,34 +492,303 @@ export default function MessageEditor({ value, mode, onChange, isTemplate = fals
     onChange(nextValue);
   };
 
+  const saveTemplateSelection = () => {
+    const templateDocument = templateFrameRef.current?.contentDocument;
+    const selection = templateDocument?.getSelection();
+    if (!templateDocument?.body || !selection || selection.rangeCount === 0) return;
+
+    const range = selection.getRangeAt(0);
+    if (templateDocument.body.contains(range.commonAncestorContainer)) {
+      templateRangeRef.current = range.cloneRange();
+    }
+  };
+
+  const getTemplateFormatElement = (node: Node, format: "bold" | "italic" | "underline" | "highlight" | "fontSize") => {
+    let current: HTMLElement | null = node.nodeType === Node.TEXT_NODE
+      ? node.parentElement
+      : node as HTMLElement;
+
+    while (current && current !== templateFrameRef.current?.contentDocument?.body) {
+      if ((format === "bold" && ["STRONG", "B"].includes(current.tagName))
+        || (format === "italic" && ["EM", "I"].includes(current.tagName))
+        || (format === "underline" && current.tagName === "U")
+        || (format === "highlight" && current.tagName === "SPAN" && Boolean(current.style.backgroundColor))
+        || (format === "fontSize" && current.tagName === "SPAN" && Boolean(current.style.fontSize))) {
+        return current;
+      }
+      current = current.parentElement;
+    }
+
+    return null;
+  };
+
+  const moveTemplateCaretOutsideFormat = (format: "bold" | "italic" | "underline" | "highlight" | "fontSize") => {
+    const templateDocument = templateFrameRef.current?.contentDocument;
+    const savedRange = templateRangeRef.current;
+    if (!templateDocument || !savedRange || !savedRange.collapsed) return;
+
+    const formatElement = getTemplateFormatElement(savedRange.startContainer, format);
+    if (!formatElement || !formatElement.parentNode) return;
+
+    const selection = templateDocument.getSelection();
+    if (!selection) return;
+
+    const parent = formatElement.parentNode;
+    if (!parent) return;
+
+    const nextRange = templateDocument.createRange();
+    const caretMarker = templateDocument.createElement("span");
+    caretMarker.dataset.templateCaretMarker = "true";
+    caretMarker.textContent = "\u200B";
+    if (format === "bold") {
+      caretMarker.style.fontWeight = "normal";
+    }
+    if (format === "italic") {
+      caretMarker.style.fontStyle = "normal";
+    }
+    if (format === "underline") {
+      caretMarker.style.textDecoration = "none";
+    }
+    if (format === "highlight") {
+      caretMarker.style.backgroundColor = "transparent";
+    }
+    if (format === "fontSize") {
+      caretMarker.style.fontSize = "inherit";
+    }
+    const formatText = formatElement.textContent?.replace(/\u200B/g, "") || "";
+    const boundaryMarker = templateDocument.createElement("span");
+    boundaryMarker.dataset.templateTypingBoundary = "true";
+    boundaryMarker.textContent = "\u200B";
+    formatElement.appendChild(boundaryMarker);
+    if (!formatText) {
+      const childIndex = Array.prototype.indexOf.call(parent.childNodes, formatElement);
+      parent.removeChild(formatElement);
+      parent.insertBefore(caretMarker, parent.childNodes[childIndex] || null);
+    } else {
+      parent.insertBefore(caretMarker, formatElement.nextSibling);
+    }
+    templateTypingBoundaryRef.current = {
+      element: formatElement,
+      marker: boundaryMarker,
+      caretMarker,
+    };
+    nextRange.selectNodeContents(caretMarker);
+    nextRange.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(nextRange);
+    templateDocument.body.focus({ preventScroll: true });
+    templateRangeRef.current = nextRange.cloneRange();
+  };
+
+  const insertTemplateTypingFormat = (
+    format: "bold" | "italic" | "underline" | "highlight" | "fontSize",
+    value?: string,
+  ) => {
+    const templateDocument = templateFrameRef.current?.contentDocument;
+    const savedRange = templateRangeRef.current;
+    if (!templateDocument || !savedRange || !savedRange.collapsed) return;
+
+    const selection = templateDocument.getSelection();
+    if (!selection) return;
+
+    const wrapper = templateDocument.createElement(
+      format === "bold" ? "strong" : format === "italic" ? "em" : format === "underline" ? "u" : "span",
+    );
+    wrapper.dataset.templateTypingPlaceholder = "true";
+    if (format === "highlight") {
+      wrapper.style.backgroundColor = value || HIGHLIGHT_COLORS[0].value;
+    }
+    if (format === "fontSize") {
+      wrapper.style.fontSize = value || FONT_SIZE_OPTIONS[1].value;
+    }
+
+    const placeholder = templateDocument.createTextNode("\u200B");
+    wrapper.appendChild(placeholder);
+    selection.removeAllRanges();
+    selection.addRange(savedRange);
+    savedRange.insertNode(wrapper);
+
+    const nextRange = templateDocument.createRange();
+    nextRange.setStart(placeholder, placeholder.length);
+    nextRange.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(nextRange);
+    templateDocument.body.focus({ preventScroll: true });
+    templateRangeRef.current = nextRange.cloneRange();
+  };
+
+  const normalizeTemplateTypingBoundary = (templateDocument: Document) => {
+    const boundary = templateTypingBoundaryRef.current;
+    if (!boundary?.element.isConnected || !boundary.element.parentNode || !boundary.marker.isConnected) return;
+    if (boundary.marker.parentNode !== boundary.element || !boundary.caretMarker.isConnected) return;
+
+    const markerText = boundary.marker.firstChild;
+    if (markerText?.nodeType === Node.TEXT_NODE && markerText.textContent && markerText.textContent.length > 1) {
+      const suffixRange = templateDocument.createRange();
+      suffixRange.setStart(markerText, 1);
+      suffixRange.setEnd(boundary.marker, boundary.marker.childNodes.length);
+      const suffix = suffixRange.extractContents();
+      boundary.element.parentNode.insertBefore(suffix, boundary.caretMarker);
+      return;
+    }
+
+    const suffixRange = templateDocument.createRange();
+    suffixRange.setStartAfter(boundary.marker);
+    suffixRange.setEnd(boundary.element, boundary.element.childNodes.length);
+    if (!suffixRange.toString()) return;
+    const suffix = suffixRange.extractContents();
+    boundary.element.parentNode.insertBefore(suffix, boundary.caretMarker);
+  };
+
+  const toggleTemplateTypingFormat = (format: "bold" | "italic" | "underline" | "highlight" | "fontSize", value?: string) => {
+    const current = templateTypingFormatsRef.current;
+    const next = { ...current };
+    const savedRange = templateRangeRef.current;
+    const existingFormatElement = savedRange?.collapsed
+      ? getTemplateFormatElement(savedRange.startContainer, format)
+      : null;
+    const existingFormatActive = Boolean(existingFormatElement);
+
+    if (format === "bold") {
+      next.bold = !(current.bold || existingFormatActive);
+    }
+    if (format === "italic") {
+      next.italic = !(current.italic || existingFormatActive);
+    }
+    if (format === "underline") {
+      next.underline = !(current.underline || existingFormatActive);
+    }
+    if (format === "highlight") {
+      if (format === "highlight") {
+        next.highlightColor = current.highlightColor || existingFormatActive
+          ? ""
+          : value || HIGHLIGHT_COLORS[0].value;
+      }
+    }
+    if (format === "fontSize") {
+      if (format === "fontSize") {
+        next.fontSize = current.fontSize || existingFormatActive
+          ? ""
+          : value || FONT_SIZE_OPTIONS[1].value;
+      }
+    }
+
+    const formatEnabled = format === "bold" ? next.bold
+      : format === "italic" ? next.italic
+        : format === "underline" ? next.underline
+          : format === "highlight" ? Boolean(next.highlightColor)
+            : Boolean(next.fontSize);
+
+    if (!formatEnabled) {
+      moveTemplateCaretOutsideFormat(format);
+    } else if (savedRange?.collapsed && !existingFormatActive) {
+      insertTemplateTypingFormat(format, value);
+    }
+
+    templateTypingFormatsRef.current = next;
+    setTemplateTypingFormats(next);
+  };
+
   const handleTemplateFrameLoad = () => {
     const templateDocument = templateFrameRef.current?.contentDocument;
     if (!templateDocument?.body) return;
-    if (!visualTemplateHtml) setVisualTemplateHtml(sanitizeEmailHtml(value));
+    if (!visualTemplateHtml) {
+      setVisualTemplateHtml(sanitizeEmailHtml(value));
+    }
 
     const commitTemplateChanges = () => {
-      onChange(sanitizeEmailHtml(serializeTemplateDocument(templateDocument)));
+      // Defer serialization until after Safari has applied the edit to the
+      // contentEditable document.
+      window.requestAnimationFrame(() => {
+        const commit = () => {
+          normalizeTemplateTypingBoundary(templateDocument);
+          onChange(sanitizeEmailHtml(serializeTemplateDocument(templateDocument)));
+          templateTypingCommitTimeoutRef.current = null;
+        };
+
+        if (templateTypingBoundaryRef.current) {
+          if (templateTypingCommitTimeoutRef.current !== null) {
+            window.clearTimeout(templateTypingCommitTimeoutRef.current);
+          }
+          templateTypingCommitTimeoutRef.current = window.setTimeout(commit, 50);
+          return;
+        }
+
+        commit();
+      });
     };
 
-    templateDocument.addEventListener("selectionchange", () => {
+    const insertPlainTextAtNormalMarker = (text: string) => {
       const selection = templateDocument.getSelection();
-      if (selection && selection.rangeCount > 0) {
-        const range = selection.getRangeAt(0);
-        if (templateDocument.body.contains(range.commonAncestorContainer)) {
-          templateRangeRef.current = range.cloneRange();
-        }
+      const marker = selection?.anchorNode instanceof Node
+        ? (selection.anchorNode.nodeType === Node.TEXT_NODE
+          ? selection.anchorNode.parentElement
+          : selection.anchorNode as HTMLElement)?.closest("[data-template-caret-marker]")
+        : null;
+      if (!marker?.parentNode) {
+        return false;
       }
-    });
+
+      // WebKit can keep the previous native typing style even after the caret
+      // has moved outside a <strong>/<em>/<u> element. Insert text ourselves
+      // at the temporary normal-format marker so it cannot inherit that style.
+      const textNode = templateDocument.createTextNode(text);
+      marker.parentNode.insertBefore(textNode, marker);
+
+      const nextRange = templateDocument.createRange();
+      nextRange.setStart(marker.firstChild || marker, marker.firstChild ? marker.firstChild.textContent?.length || 0 : 0);
+      nextRange.collapse(true);
+      selection?.removeAllRanges();
+      selection?.addRange(nextRange);
+      templateRangeRef.current = nextRange.cloneRange();
+      commitTemplateChanges();
+      return true;
+    };
+
+    const handleTemplateBeforeInput = (event: InputEvent) => {
+      if (event.inputType !== "insertText" || !event.data) return;
+      if (insertPlainTextAtNormalMarker(event.data)) {
+        event.preventDefault();
+      }
+    };
+
+    const handleTemplateKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key.length !== 1 || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (insertPlainTextAtNormalMarker(event.key)) {
+        event.preventDefault();
+      }
+    };
+
+    templateDocument.addEventListener("selectionchange", saveTemplateSelection);
+    templateDocument.addEventListener("mouseup", saveTemplateSelection);
+    templateDocument.addEventListener("keyup", saveTemplateSelection);
+    templateDocument.defaultView?.addEventListener("selectionchange", saveTemplateSelection);
 
     // Edit the rendered document directly so the template's original DOM and
     // styles stay intact. Restricting contentEditable to leaf elements made
     // headers, list items, table cells, and other content appear read-only.
     templateDocument.body.contentEditable = "true";
     templateDocument.body.spellcheck = true;
-    templateDocument.body.addEventListener("input", commitTemplateChanges);
+    // Safari/WebKit does not reliably bubble contentEditable input events to
+    // the body element. Capture them at the iframe document so ordinary text
+    // edits and pasted text update the parent state and live preview.
+    templateDocument.addEventListener("beforeinput", handleTemplateBeforeInput, true);
+    templateDocument.addEventListener("keydown", handleTemplateKeyDown, true);
+    templateDocument.addEventListener("input", commitTemplateChanges, true);
+    templateDocument.addEventListener("keyup", commitTemplateChanges);
+    templateDocument.addEventListener("paste", commitTemplateChanges);
+    const templateObserver = new MutationObserver(commitTemplateChanges);
+    templateObserver.observe(templateDocument.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    });
 
     templateDocument.addEventListener("click", (event) => {
-      if ((event.target as HTMLElement).closest("a")) event.preventDefault();
+      if ((event.target as HTMLElement).closest("a")) {
+        event.preventDefault();
+      }
     });
   };
 
@@ -441,7 +802,11 @@ export default function MessageEditor({ value, mode, onChange, isTemplate = fals
   const applyVisualTemplateFormat = (format: "bold" | "italic" | "underline" | "highlight" | "fontSize", value?: string) => {
     const templateDocument = templateFrameRef.current?.contentDocument;
     const savedRange = templateRangeRef.current;
-    if (!templateDocument || !savedRange || savedRange.collapsed) return;
+    if (!templateDocument || !savedRange) return;
+    if (savedRange.collapsed) {
+      toggleTemplateTypingFormat(format, value);
+      return;
+    }
 
     const selection = templateDocument.getSelection();
     if (!selection) return;
@@ -454,13 +819,17 @@ export default function MessageEditor({ value, mode, onChange, isTemplate = fals
       : savedRange.endContainer as HTMLElement;
     const startRegion = startElement?.closest("[contenteditable='true']");
     const endRegion = endElement?.closest("[contenteditable='true']");
-    if (!startRegion || startRegion !== endRegion) return;
+    if (!startRegion || startRegion !== endRegion) { return }
 
     const wrapper = templateDocument.createElement(
       format === "bold" ? "strong" : format === "italic" ? "em" : format === "underline" ? "u" : "span"
     );
-    if (format === "highlight") wrapper.style.backgroundColor = value || HIGHLIGHT_COLORS[0].value;
-    if (format === "fontSize") wrapper.style.fontSize = value || FONT_SIZE_OPTIONS[1].value;
+    if (format === "highlight") {
+      wrapper.style.backgroundColor = value || HIGHLIGHT_COLORS[0].value;
+    }
+    if (format === "fontSize") {
+      wrapper.style.fontSize = value || FONT_SIZE_OPTIONS[1].value;
+    }
 
     selection.removeAllRanges();
     selection.addRange(savedRange);
@@ -508,7 +877,6 @@ export default function MessageEditor({ value, mode, onChange, isTemplate = fals
     selection.removeAllRanges();
     selection.addRange(savedRange);
     savedRange.deleteContents();
-
     const tokenNode = templateDocument.createTextNode(recipientVariable);
     savedRange.insertNode(tokenNode);
     savedRange.setStartAfter(tokenNode);
@@ -586,10 +954,10 @@ export default function MessageEditor({ value, mode, onChange, isTemplate = fals
       ) : isTemplate && isFullDocument ? (
         <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center gap-1 border-b border-slate-100 bg-slate-50 p-2" role="toolbar" aria-label="Template text formatting toolbar">
-            <ToolbarButton label="B" title="Bold selected template text" onClick={() => applyVisualTemplateFormat("bold")} />
-            <ToolbarButton label="I" title="Italicize selected template text" onClick={() => applyVisualTemplateFormat("italic")} />
-            <ToolbarButton label="U" title="Underline selected template text" onClick={() => applyVisualTemplateFormat("underline")} />
-            <ToolbarButton label="Link" title="Add link to selected template text" onClick={addVisualTemplateLink} />
+            <ToolbarButton label="B" title="Bold selected template text" active={templateTypingFormats.bold} onPointerDown={saveTemplateSelection} onClick={() => applyVisualTemplateFormat("bold")} />
+            <ToolbarButton label="I" title="Italicize selected template text" active={templateTypingFormats.italic} onPointerDown={saveTemplateSelection} onClick={() => applyVisualTemplateFormat("italic")} />
+            <ToolbarButton label="U" title="Underline selected template text" active={templateTypingFormats.underline} onPointerDown={saveTemplateSelection} onClick={() => applyVisualTemplateFormat("underline")} />
+            <ToolbarButton label="Link" title="Add link to selected template text" onPointerDown={saveTemplateSelection} onClick={addVisualTemplateLink} />
             <div className="relative">
               <button
                 type="button"
@@ -597,7 +965,10 @@ export default function MessageEditor({ value, mode, onChange, isTemplate = fals
                 aria-label="Insert recipient name"
                 aria-haspopup="menu"
                 aria-expanded={recipientVariableMenuOpen}
-                onMouseDown={(event) => event.preventDefault()}
+                onPointerDown={(event) => {
+                  event.preventDefault();
+                  saveTemplateSelection();
+                }}
                 onClick={() => setRecipientVariableMenuOpen((open) => !open)}
                 className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-white hover:text-[#8c1d40]"
               >
@@ -614,7 +985,10 @@ export default function MessageEditor({ value, mode, onChange, isTemplate = fals
                       key={variable.value}
                       type="button"
                       role="menuitem"
-                      onMouseDown={(event) => event.preventDefault()}
+                      onPointerDown={(event) => {
+                        event.preventDefault();
+                        saveTemplateSelection();
+                      }}
                       onClick={() => handleInsertVisualRecipientVariable(variable.value)}
                       className="flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-sm text-slate-600 transition-colors hover:bg-rose-50 hover:text-[#8c1d40]"
                     >
@@ -633,9 +1007,13 @@ export default function MessageEditor({ value, mode, onChange, isTemplate = fals
                 type="button"
                 title={color.name}
                 aria-label={color.name}
-                onMouseDown={(event) => event.preventDefault()}
+                onPointerDown={(event) => {
+                  event.preventDefault();
+                  saveTemplateSelection();
+                }}
                 onClick={() => applyVisualTemplateFormat("highlight", color.value)}
-                className="h-6 w-6 rounded border border-slate-300 shadow-sm"
+                aria-pressed={templateTypingFormats.highlightColor === color.value}
+                className={`h-6 w-6 rounded border border-slate-300 shadow-sm ${templateTypingFormats.highlightColor === color.value ? "ring-2 ring-amber-300 ring-offset-1" : ""}`}
                 style={{ backgroundColor: color.value }}
               />
             ))}
@@ -645,6 +1023,8 @@ export default function MessageEditor({ value, mode, onChange, isTemplate = fals
                 key={option.value}
                 label={option.label}
                 title={`Set selected template text to ${option.label.toLowerCase()} size`}
+                active={templateTypingFormats.fontSize === option.value}
+                onPointerDown={saveTemplateSelection}
                 onClick={() => applyVisualTemplateFormat("fontSize", option.value)}
               />
             ))}
@@ -673,14 +1053,14 @@ export default function MessageEditor({ value, mode, onChange, isTemplate = fals
             <ToolbarButton label="1. List" title="Numbered list" active={activeFormats.numberedList} onClick={() => runCommand(() => editor?.chain().focus().toggleOrderedList().run() || false)} />
             <ToolbarButton label="Link" title="Add link to selected text" onClick={handleInsertLink} />
             <div className="relative">
-              <button type="button" title="Insert recipient name" aria-label="Insert recipient name" aria-haspopup="menu" aria-expanded={recipientVariableMenuOpen} onMouseDown={(event) => event.preventDefault()} onClick={() => setRecipientVariableMenuOpen((open) => !open)} className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-white hover:text-[#8c1d40]">
+              <button type="button" title="Insert recipient name" aria-label="Insert recipient name" aria-haspopup="menu" aria-expanded={recipientVariableMenuOpen} onPointerDown={(event) => { event.preventDefault(); saveEditorSelection(); }} onClick={() => setRecipientVariableMenuOpen((open) => !open)} className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-white hover:text-[#8c1d40]">
                 <span aria-hidden="true">@</span><span>Recipient name</span>
                 <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="m6 9 6 6 6-6" /></svg>
               </button>
               {recipientVariableMenuOpen && (
                 <div className="absolute left-0 top-full z-10 mt-1 min-w-36 rounded-lg border border-slate-200 bg-white p-1 shadow-lg" role="menu">
                   {RECIPIENT_VARIABLES.map((variable) => (
-                    <button key={variable.value} type="button" role="menuitem" onMouseDown={(event) => event.preventDefault()} onClick={() => handleInsertRecipientVariable(variable.value)} className="flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-sm text-slate-600 transition-colors hover:bg-rose-50 hover:text-[#8c1d40]">
+                    <button key={variable.value} type="button" role="menuitem" onPointerDown={(event) => { event.preventDefault(); saveEditorSelection(); }} onClick={() => handleInsertRecipientVariable(variable.value)} className="flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-sm text-slate-600 transition-colors hover:bg-rose-50 hover:text-[#8c1d40]">
                       <span>{variable.label}</span><code className="ml-3 text-[11px] text-slate-400">{variable.value}</code>
                     </button>
                   ))}
@@ -690,14 +1070,14 @@ export default function MessageEditor({ value, mode, onChange, isTemplate = fals
             <ToolbarButton label="Clear" title="Clear formatting" onClick={() => runCommand(() => editor?.chain().focus().clearNodes().unsetAllMarks().run() || false)} />
             <span className="mx-1 h-5 w-px bg-slate-200" aria-hidden="true" />
             <div className="relative">
-              <button type="button" title="Change text alignment" aria-label="Change text alignment" aria-haspopup="menu" aria-expanded={alignmentMenuOpen} onMouseDown={(event) => event.preventDefault()} onClick={() => setAlignmentMenuOpen((open) => !open)} className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-white hover:text-[#8c1d40]">
+              <button type="button" title="Change text alignment" aria-label="Change text alignment" aria-haspopup="menu" aria-expanded={alignmentMenuOpen} onPointerDown={(event) => event.preventDefault()} onClick={() => setAlignmentMenuOpen((open) => !open)} className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-white hover:text-[#8c1d40]">
                 <AlignmentIcon alignment={activeFormats.alignment} /><span>{ALIGNMENT_OPTIONS.find((option) => option.value === activeFormats.alignment)?.label || "Alignment"}</span>
                 <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="m6 9 6 6 6-6" /></svg>
               </button>
               {alignmentMenuOpen && (
                 <div className="absolute left-0 top-full z-10 mt-1 min-w-36 rounded-lg border border-slate-200 bg-white p-1 shadow-lg" role="menu">
                   {ALIGNMENT_OPTIONS.map((option) => (
-                    <button key={option.value} type="button" role="menuitem" onMouseDown={(event) => event.preventDefault()} onClick={() => handleAlignment(option.value)} className={`flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-rose-50 hover:text-[#8c1d40] ${activeFormats.alignment === option.value ? "bg-rose-50 font-semibold text-[#8c1d40]" : "text-slate-600"}`}>
+                    <button key={option.value} type="button" role="menuitem" onPointerDown={(event) => event.preventDefault()} onClick={() => handleAlignment(option.value)} className={`flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-rose-50 hover:text-[#8c1d40] ${activeFormats.alignment === option.value ? "bg-rose-50 font-semibold text-[#8c1d40]" : "text-slate-600"}`}>
                       <AlignmentIcon alignment={option.value} />{option.label}{activeFormats.alignment === option.value && <span className="ml-auto" aria-hidden="true">✓</span>}
                     </button>
                   ))}
@@ -706,14 +1086,14 @@ export default function MessageEditor({ value, mode, onChange, isTemplate = fals
             </div>
             <span className="mx-1 h-5 w-px bg-slate-200" aria-hidden="true" />
             <div className="relative">
-              <button type="button" title="Change text size" aria-label="Change text size" aria-haspopup="menu" aria-expanded={fontSizeMenuOpen} onMouseDown={(event) => event.preventDefault()} onClick={() => setFontSizeMenuOpen((open) => !open)} className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-white hover:text-[#8c1d40]">
+              <button type="button" title="Change text size" aria-label="Change text size" aria-haspopup="menu" aria-expanded={fontSizeMenuOpen} onPointerDown={(event) => event.preventDefault()} onClick={() => setFontSizeMenuOpen((open) => !open)} className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-white hover:text-[#8c1d40]">
                 <span className="text-sm font-bold">T</span><span>{FONT_SIZE_OPTIONS.find((option) => option.value === activeFormats.fontSize)?.label || "Text size"}</span>
                 <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="m6 9 6 6 6-6" /></svg>
               </button>
               {fontSizeMenuOpen && (
                 <div className="absolute left-0 top-full z-10 mt-1 min-w-28 rounded-lg border border-slate-200 bg-white p-1 shadow-lg" role="menu">
                   {FONT_SIZE_OPTIONS.map((option) => (
-                    <button key={option.value} type="button" role="menuitem" onMouseDown={(event) => event.preventDefault()} onClick={() => { runCommand(() => editor?.chain().focus().setMark("textStyle", { fontSize: option.value }).run() || false); setFontSizeMenuOpen(false); }} className={`flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-rose-50 hover:text-[#8c1d40] ${activeFormats.fontSize === option.value ? "bg-rose-50 font-semibold text-[#8c1d40]" : "text-slate-600"}`}>
+                    <button key={option.value} type="button" role="menuitem" onPointerDown={(event) => event.preventDefault()} onClick={() => { runCommand(() => editor?.chain().focus().setMark("textStyle", { fontSize: option.value }).run() || false); setFontSizeMenuOpen(false); }} className={`flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-rose-50 hover:text-[#8c1d40] ${activeFormats.fontSize === option.value ? "bg-rose-50 font-semibold text-[#8c1d40]" : "text-slate-600"}`}>
                       {option.label}{activeFormats.fontSize === option.value && <span aria-hidden="true">✓</span>}
                     </button>
                   ))}
@@ -722,14 +1102,14 @@ export default function MessageEditor({ value, mode, onChange, isTemplate = fals
             </div>
             <span className="mx-1 h-5 w-px bg-slate-200" aria-hidden="true" />
             <div className="relative">
-              <button type="button" title="Change paragraph style" aria-label="Change paragraph style" aria-haspopup="menu" aria-expanded={blockStyleMenuOpen} onMouseDown={(event) => event.preventDefault()} onClick={() => setBlockStyleMenuOpen((open) => !open)} className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-white hover:text-[#8c1d40]">
+              <button type="button" title="Change paragraph style" aria-label="Change paragraph style" aria-haspopup="menu" aria-expanded={blockStyleMenuOpen} onPointerDown={(event) => event.preventDefault()} onClick={() => setBlockStyleMenuOpen((open) => !open)} className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-white hover:text-[#8c1d40]">
                 <span>{BLOCK_STYLE_OPTIONS.find((option) => option.value === activeFormats.blockStyle)?.label || "Style"}</span>
                 <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="m6 9 6 6 6-6" /></svg>
               </button>
               {blockStyleMenuOpen && (
                 <div className="absolute left-0 top-full z-10 mt-1 min-w-32 rounded-lg border border-slate-200 bg-white p-1 shadow-lg" role="menu">
                   {BLOCK_STYLE_OPTIONS.map((option) => (
-                    <button key={option.value} type="button" role="menuitem" onMouseDown={(event) => event.preventDefault()} onClick={() => handleBlockStyle(option.value)} className={`flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-rose-50 hover:text-[#8c1d40] ${activeFormats.blockStyle === option.value ? "bg-rose-50 font-semibold text-[#8c1d40]" : "text-slate-600"}`}>
+                    <button key={option.value} type="button" role="menuitem" onPointerDown={(event) => event.preventDefault()} onClick={() => handleBlockStyle(option.value)} className={`flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-rose-50 hover:text-[#8c1d40] ${activeFormats.blockStyle === option.value ? "bg-rose-50 font-semibold text-[#8c1d40]" : "text-slate-600"}`}>
                       {option.label}{activeFormats.blockStyle === option.value && <span aria-hidden="true">✓</span>}
                     </button>
                   ))}
@@ -739,7 +1119,7 @@ export default function MessageEditor({ value, mode, onChange, isTemplate = fals
             <span className="mx-1 h-5 w-px bg-slate-200" aria-hidden="true" />
             <ToolbarButton label={activeFormats.highlighted ? "Highlighted" : "Highlight"} title={activeFormats.highlighted ? "Remove highlight" : "Highlight selected text"} active={activeFormats.highlighted} onClick={handleHighlight} />
             {HIGHLIGHT_COLORS.map((color) => (
-              <button key={color.value} type="button" title={color.name} aria-label={color.name} aria-pressed={colorsMatch(activeFormats.highlightColor, color.value)} onMouseDown={(event) => event.preventDefault()} onClick={() => runCommand(() => editor?.chain().focus().toggleHighlight({ color: color.value }).run() || false)} className={`h-6 w-6 rounded border shadow-sm transition-shadow ${colorsMatch(activeFormats.highlightColor, color.value) ? "border-slate-700 ring-2 ring-amber-300 ring-offset-1" : "border-slate-300"}`} style={{ backgroundColor: color.value }} />
+              <button key={color.value} type="button" title={color.name} aria-label={color.name} aria-pressed={colorsMatch(activeFormats.highlightColor, color.value)} onPointerDown={(event) => event.preventDefault()} onClick={() => runCommand(() => editor?.chain().focus().toggleHighlight({ color: color.value }).run() || false)} className={`h-6 w-6 rounded border shadow-sm transition-shadow ${colorsMatch(activeFormats.highlightColor, color.value) ? "border-slate-700 ring-2 ring-amber-300 ring-offset-1" : "border-slate-300"}`} style={{ backgroundColor: color.value }} />
             ))}
           </div>
           <EditorContent
