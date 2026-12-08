@@ -118,4 +118,56 @@ test.describe("email editor browser compatibility", () => {
     const preview = page.frameLocator('iframe[title="Rendered email body preview"]');
     await expect(preview.locator("body")).toContainText("Welcome to the campus communication test. Edited");
   });
+
+  test("keeps template formatting actions applied in WebKit", async ({ page }) => {
+    await page.getByRole("button", { name: /IT Security Notice.*Use/ }).click();
+
+    const templateFrame = page.frameLocator('iframe[title="Editable rendered email template"]');
+
+    await templateFrame.locator("p").first().selectText();
+    await page.getByRole("button", { name: "Bold selected template text" }).click();
+
+    await templateFrame.locator("p").nth(1).selectText();
+    await page.getByRole("button", { name: "Italicize selected template text" }).click();
+
+    await templateFrame.locator("li").first().selectText();
+    await page.getByRole("button", { name: "Underline selected template text" }).click();
+
+    await templateFrame.locator("p").first().selectText();
+    await page.once("dialog", (dialog) => dialog.accept("https://example.com/security"));
+    await page.getByRole("button", { name: "Add link to selected template text" }).click();
+
+    await templateFrame.locator("p").nth(1).selectText();
+    await page.getByRole("button", { name: "Set selected template text to large size" }).click();
+
+    await page.getByRole("switch", { name: "Show HTML source" }).click();
+    const htmlEditor = page.getByRole("textbox", { name: "HTML message body" });
+    await expect(htmlEditor).toContainText("<strong>");
+    await expect(htmlEditor).toContainText("<em>");
+    await expect(htmlEditor).toContainText("<u>");
+    await expect(htmlEditor).toContainText('href="https://example.com/security"');
+    await expect(htmlEditor).toContainText("font-size: 20px");
+  });
+
+  test("toggles template formatting for newly typed text", async ({ page }) => {
+    await page.getByRole("button", { name: /IT Security Notice.*Use/ }).click();
+
+    const templateFrame = page.frameLocator('iframe[title="Editable rendered email template"]');
+    await templateFrame.locator("p").first().click();
+    await page.keyboard.press("End");
+
+    const boldButton = page.getByRole("button", { name: "Bold selected template text" });
+    await boldButton.click();
+    await expect(boldButton).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.type(" Bold");
+
+    await boldButton.click();
+    await expect(boldButton).toHaveAttribute("aria-pressed", "false");
+    await page.keyboard.type(" Normal");
+
+    await page.getByRole("switch", { name: "Show HTML source" }).click();
+    const htmlEditor = page.getByRole("textbox", { name: "HTML message body" });
+    await expect(htmlEditor).toContainText("<strong> Bold</strong>");
+    await expect(htmlEditor).toContainText(" Normal");
+  });
 });

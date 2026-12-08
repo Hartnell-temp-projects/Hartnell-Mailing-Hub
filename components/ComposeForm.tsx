@@ -7,6 +7,7 @@ import StatusBanner from "./StatusBanner";
 import EmailPreview from "./EmailPreview";
 import TemplateChooser from "./TemplateChooser";
 import MessageEditor from "./MessageEditor";
+import ScheduledEmails from "./ScheduledEmails";
 import { deleteSavedTemplate, fetchTemplates, saveTemplate } from "@/lib/storage/api";
 
 const SES_RECIPIENT_LIMIT = 50;
@@ -74,6 +75,7 @@ export default function ComposeForm() {
   const [deliveryMode, setDeliveryMode] = useState<"send" | "schedule">("send");
   const [scheduleMenuOpen, setScheduleMenuOpen] = useState(false);
   const [scheduleAt, setScheduleAt] = useState("");
+  const [scheduleRefreshKey, setScheduleRefreshKey] = useState(0);
   const [scheduleMinimum] = useState(() =>
     localDateTimeValue(new Date(Date.now() + 60_000))
   );
@@ -494,6 +496,7 @@ export default function ComposeForm() {
           type: "success",
           message: `Email scheduled for ${scheduledDate.toLocaleString()}.`,
         });
+        setScheduleRefreshKey((current) => current + 1);
         setScheduleMenuOpen(false);
       } catch (error) {
         setStatus({
@@ -527,20 +530,24 @@ export default function ComposeForm() {
 
   if (composeMode === "choice") {
     return (
-      <TemplateChooser
-        templates={templates}
-        loading={templatesLoading}
-        error={templatesError}
-        onStartFromScratch={handleStartFromScratch}
-        onUseTemplate={handleUseTemplate}
-        onDeleteTemplate={handleDeleteTemplate}
-      />
+      <>
+        <TemplateChooser
+          templates={templates}
+          loading={templatesLoading}
+          error={templatesError}
+          onStartFromScratch={handleStartFromScratch}
+          onUseTemplate={handleUseTemplate}
+          onDeleteTemplate={handleDeleteTemplate}
+        />
+        <ScheduledEmails refreshKey={scheduleRefreshKey} />
+      </>
     );
   }
 
   return (
-    <div className="grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(360px,460px)]">
-      <div>
+    <>
+      <div className="grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(360px,460px)]">
+        <div>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
@@ -821,9 +828,12 @@ export default function ComposeForm() {
             </div>
           </div>
         )}
+        </div>
+
+        <EmailPreview to={to} cc={cc} bcc={bcc} subject={subject} body={body} />
       </div>
 
-      <EmailPreview to={to} cc={cc} bcc={bcc} subject={subject} body={body} />
-    </div>
+      <ScheduledEmails refreshKey={scheduleRefreshKey} />
+    </>
   );
 }
