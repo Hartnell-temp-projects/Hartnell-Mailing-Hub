@@ -125,7 +125,7 @@ export async function PATCH(
       return json({ error: "A subject is required." }, 400);
     }
 
-    const roleArn = target?.RoleArn ?? process.env.EVENTBRIDGE_TARGET_ROLE_ARN;
+    const roleArn = target?.RoleArn ?? process.env.SES_ROLE_ARN;
     if (!roleArn) {
       return json({ error: "The EventBridge target role is not configured." }, 500);
     }

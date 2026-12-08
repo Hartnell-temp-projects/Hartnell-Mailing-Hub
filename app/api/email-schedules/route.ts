@@ -274,7 +274,7 @@ export async function POST(request: NextRequest) {
     }
 
     const scheduleName = createScheduleName(user.subject);
-    const targetRoleArn = process.env.EVENTBRIDGE_TARGET_ROLE_ARN;
+    const targetRoleArn = process.env.SES_ROLE_ARN;
 
     if (!targetRoleArn) {
       return NextResponse.json(
