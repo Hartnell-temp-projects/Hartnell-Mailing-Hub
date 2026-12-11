@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { EditorMode, EmailTag, EmailTemplate, RecipientRecord, Status } from "./types";
 import RecipientSection from "./recipients/RecipientSection";
 import StatusBanner from "./StatusBanner";
@@ -55,6 +55,13 @@ interface SendRecovery {
   failureReasons: Record<string, string>;
 }
 
+interface PausedSend {
+  personalized: boolean;
+  totalRecipients: number;
+  sentRecipients: string[];
+  remainingRecipients: string[];
+}
+
 function uniqueEmails(emails: string[]): string[] {
   return Array.from(
     new Map(emails.map((email) => [email.trim().toLowerCase(), email.trim()])).values()
@@ -82,6 +89,9 @@ export default function ComposeForm() {
   const [status, setStatus] = useState<Status>(null);
   const [progress, setProgress] = useState<{ sent: number; total: number } | null>(null);
   const [sendRecovery, setSendRecovery] = useState<SendRecovery | null>(null);
+  const [pausedSend, setPausedSend] = useState<PausedSend | null>(null);
+  const [pausePending, setPausePending] = useState(false);
+  const pauseRequestedRef = useRef(false);
   const [templates, setTemplates] = useState<EmailTemplate[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(true);
   const [templatesError, setTemplatesError] = useState<string | null>(null);
@@ -267,6 +277,9 @@ export default function ComposeForm() {
     const failureReasons: Record<string, string> = {};
     let requestError: string | null = null;
 
+    pauseRequestedRef.current = false;
+    setPausePending(false);
+    setPausedSend(null);
     setLoading(true);
     setStatus(null);
     setProgress({ sent: 0, total: requestBatches.length });
@@ -346,8 +359,50 @@ export default function ComposeForm() {
 
       setProgress({ sent: i + 1, total: requestBatches.length });
 
+      const completedRecipients = uniqueEmails([
+        ...(previousRecovery?.sentRecipients ?? []),
+        ...sentRecipients,
+      ]);
+      const remainingRecipients = uniqueEmails([
+        ...failedRecipients,
+        ...requestBatches.slice(i + 1).flat(),
+      ]);
+
+      // Let the current SES request finish, then pause before starting the
+      // next batch. Aborting an in-flight request could resend messages if
+      // SES accepted it before the browser received the response.
+      if (pauseRequestedRef.current && remainingRecipients.length > 0) {
+        setPausedSend({
+          personalized: usesPersonalization,
+          totalRecipients: previousRecovery?.totalRecipients ?? recipientEmails.length,
+          sentRecipients: completedRecipients,
+          remainingRecipients,
+        });
+        pauseRequestedRef.current = false;
+        setPausePending(false);
+        setLoading(false);
+        setProgress(null);
+        return;
+      }
+
       if (i < requestBatches.length - 1) {
         await delay(SES_BATCH_DELAY_MS);
+
+        // The pause button may have been clicked during the delay between
+        // batches, so check again before the next request starts.
+        if (pauseRequestedRef.current && remainingRecipients.length > 0) {
+          setPausedSend({
+            personalized: usesPersonalization,
+            totalRecipients: previousRecovery?.totalRecipients ?? recipientEmails.length,
+            sentRecipients: completedRecipients,
+            remainingRecipients,
+          });
+          pauseRequestedRef.current = false;
+          setPausePending(false);
+          setLoading(false);
+          setProgress(null);
+          return;
+        }
       }
     }
 
@@ -391,7 +446,28 @@ export default function ComposeForm() {
     }
 
     setLoading(false);
+    setPausePending(false);
     setProgress(null);
+  };
+
+  const requestPause = () => {
+    if (!loading || deliveryMode !== "send" || pausePending) return;
+    pauseRequestedRef.current = true;
+    setPausePending(true);
+  };
+
+  const handleResumeSend = async () => {
+    if (!pausedSend || loading) return;
+
+    const paused = pausedSend;
+    await sendRecipientEmails(paused.remainingRecipients, paused.personalized, {
+      personalized: paused.personalized,
+      totalRecipients: paused.totalRecipients,
+      sentRecipients: paused.sentRecipients,
+      retryRecipients: [],
+      uncertainRecipients: [],
+      failureReasons: {},
+    });
   };
 
   const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
@@ -662,12 +738,22 @@ export default function ComposeForm() {
               )}
             </div>
             <div className="relative flex items-stretch">
-              <button
-                type="submit"
-                disabled={loading}
-                className="flex items-center gap-2 rounded-l-lg bg-[#ffc627] px-6 py-2.5 text-sm font-semibold text-black shadow-sm transition-colors hover:bg-[#e6ae22] disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {loading ? (
+              {loading && deliveryMode === "send" ? (
+                <button
+                  type="button"
+                  onClick={requestPause}
+                  disabled={pausePending}
+                  className="flex items-center gap-2 rounded-lg bg-[#ffc627] px-6 py-2.5 text-sm font-semibold text-black shadow-sm transition-colors hover:bg-[#e6ae22] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {pausePending ? "Pausing…" : "Pause sending"}
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="flex items-center gap-2 rounded-l-lg bg-[#ffc627] px-6 py-2.5 text-sm font-semibold text-black shadow-sm transition-colors hover:bg-[#e6ae22] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {loading ? (
                   <>
                     <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
@@ -679,8 +765,8 @@ export default function ComposeForm() {
                         ? `Sending batch ${progress.sent}/${progress.total}…`
                         : "Sending…"}
                   </>
-                ) : (
-                  <>
+                  ) : (
+                    <>
                     <svg
                       className="h-4 w-4"
                       fill="none"
@@ -695,19 +781,22 @@ export default function ComposeForm() {
                       />
                     </svg>
                     {deliveryMode === "schedule" ? "Schedule send" : "Send Email"}
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                aria-label="Choose send option"
-                aria-expanded={scheduleMenuOpen}
-                onClick={() => setScheduleMenuOpen((open) => !open)}
-                disabled={loading}
-                className="rounded-r-lg border-l border-black/10 bg-[#ffc627] px-3 text-black shadow-sm transition-colors hover:bg-[#e6ae22] disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <span aria-hidden="true">⌃</span>
-              </button>
+                    </>
+                  )}
+                </button>
+              )}
+              {!(loading && deliveryMode === "send") && (
+                <button
+                  type="button"
+                  aria-label="Choose send option"
+                  aria-expanded={scheduleMenuOpen}
+                  onClick={() => setScheduleMenuOpen((open) => !open)}
+                  disabled={loading}
+                  className="rounded-r-lg border-l border-black/10 bg-[#ffc627] px-3 text-black shadow-sm transition-colors hover:bg-[#e6ae22] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <span aria-hidden="true">⌃</span>
+                </button>
+              )}
 
               {scheduleMenuOpen && (
                 <div className="absolute bottom-full right-0 z-20 mb-2 w-56 overflow-hidden rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
@@ -774,6 +863,26 @@ export default function ComposeForm() {
         </form>
 
         {status && <StatusBanner status={status} />}
+
+        {pausedSend && (
+          <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-4 text-sm text-amber-900">
+            <p className="font-semibold">Sending paused.</p>
+            <p className="mt-1">
+              {pausedSend.sentRecipients.length} recipient
+              {pausedSend.sentRecipients.length !== 1 ? "s were" : " was"} sent. The remaining {pausedSend.remainingRecipients.length} recipient
+              {pausedSend.remainingRecipients.length !== 1 ? "s are" : " is"} waiting.
+              The current batch was allowed to finish before pausing.
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleResumeSend()}
+              disabled={loading}
+              className="mt-3 rounded-lg bg-[#8c1d40] px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#721633] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              Resume sending
+            </button>
+          </div>
+        )}
 
         {sendRecovery && (
           <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-4 text-sm text-amber-900">
