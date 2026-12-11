@@ -282,9 +282,11 @@ export default function ComposeForm() {
     setPausedSend(null);
     setLoading(true);
     setStatus(null);
-    setProgress({ sent: 0, total: requestBatches.length });
+    setProgress({ sent: 1, total: requestBatches.length });
 
     for (let i = 0; i < requestBatches.length; i++) {
+      // `sent` is used by the UI as the batch currently in progress.
+      setProgress({ sent: i + 1, total: requestBatches.length });
       const batch = requestBatches[i];
       const batchRecipients = usesPersonalization
         ? batch
@@ -732,7 +734,7 @@ export default function ComposeForm() {
                   <strong className="text-slate-600">{totalRecipients}</strong>{" "}
                   recipient{totalRecipients !== 1 ? "s" : ""}
                   {loading && progress && progress.total > 1 && (
-                    <> &middot; batch {progress.sent}/{progress.total}</>
+                    <> &middot; Sending batch {progress.sent}/{progress.total}</>
                   )}
                 </span>
               )}

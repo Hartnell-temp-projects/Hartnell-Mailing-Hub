@@ -75,6 +75,7 @@ test.describe("send controls", () => {
 
     await page.getByRole("button", { name: "Send Email" }).click();
     await expect(page.getByRole("button", { name: "Pause sending" })).toBeVisible();
+    await expect(page.getByText("Sending batch 1/3", { exact: false })).toBeVisible();
 
     await page.getByRole("button", { name: "Pause sending" }).click();
     await expect(page.getByText("Sending paused.")).toBeVisible();
