@@ -311,10 +311,11 @@ export async function POST(req: NextRequest) {
   });
 
   await ses.send(command);
+  const sentRecipients = [...toAddresses, ...ccAddresses, ...bccAddresses];
   return NextResponse.json(
     {
       message: "email sent",
-      sentRecipients: bccAddresses,
+      sentRecipients,
       failedRecipients: [],
       failureReasons: {},
     },
