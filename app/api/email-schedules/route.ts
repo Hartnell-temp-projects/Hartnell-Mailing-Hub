@@ -1,6 +1,7 @@
 import { CreateScheduleCommand, GetScheduleCommand, ListSchedulesCommand } from "@aws-sdk/client-scheduler";
 import { NextRequest, NextResponse } from "next/server";
 import { json, requireStorageUser } from "@/lib/storage/http";
+import { sanitizeEmailHtml } from "@/lib/sanitizeHtml";
 import {
   createScheduleName,
   dateFromScheduleExpression,
@@ -261,7 +262,7 @@ export async function POST(request: NextRequest) {
 
     if (typeof html === "string" && html.trim()) {
       messageBody.Html = {
-        Data: html,
+        Data: sanitizeEmailHtml(html),
         Charset: "UTF-8",
       };
     }

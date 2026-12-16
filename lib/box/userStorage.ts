@@ -10,6 +10,7 @@ import { getBoxClient, getBoxRootFolderId } from "./client";
 //     <user email>/            folder description = "duo-sub:<OIDC subject>"
 //       templates.json
 //       recipient-lists.json
+//       google-calendar-connection.json
 //
 // Each collection is a single JSON array. Writes use the file's etag with
 // If-Match so two browsers saving at the same time can't silently overwrite

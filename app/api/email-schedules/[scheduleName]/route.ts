@@ -1,6 +1,7 @@
 import { DeleteScheduleCommand, GetScheduleCommand, UpdateScheduleCommand} from "@aws-sdk/client-scheduler";
 import { NextRequest, NextResponse } from "next/server";
 import { json, requireStorageUser } from "@/lib/storage/http";
+import { sanitizeEmailHtml } from "@/lib/sanitizeHtml";
 import {
   dateFromScheduleExpression,
   getSchedulerClient,
@@ -138,7 +139,19 @@ export async function PATCH(
           Data: subject,
           Charset: currentInput.Message?.Subject?.Charset ?? "UTF-8",
         },
-        Body: currentInput.Message?.Body,
+        Body: currentInput.Message?.Body
+          ? {
+              ...currentInput.Message.Body,
+              ...(currentInput.Message.Body.Html?.Data
+                ? {
+                    Html: {
+                      ...currentInput.Message.Body.Html,
+                      Data: sanitizeEmailHtml(currentInput.Message.Body.Html.Data),
+                    },
+                  }
+                : {}),
+            }
+          : undefined,
       },
     };
 

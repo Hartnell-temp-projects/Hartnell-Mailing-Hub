@@ -12,13 +12,16 @@ import { getSecret } from "@/lib/secrets";
 
 export const SESSION_COOKIE = "hartnell_mailer_session";
 export const OIDC_TRANSACTION_COOKIE = "hartnell_mailer_oidc_transaction";
+export const GOOGLE_OAUTH_TRANSACTION_COOKIE = "hartnell_mailer_google_oauth_transaction";
 
 const SESSION_TTL_SECONDS = 8 * 60 * 60;
 const OIDC_TRANSACTION_TTL_SECONDS = 10 * 60;
+const GOOGLE_OAUTH_TRANSACTION_TTL_SECONDS = 10 * 60;
 
 // Audiences keep one cookie type from being accepted as the other.
 const SESSION_AUDIENCE = "hartnell-mailer:session";
 const TRANSACTION_AUDIENCE = "hartnell-mailer:oidc-transaction";
+const GOOGLE_TRANSACTION_AUDIENCE = "hartnell-mailer:google-oauth-transaction";
 
 export interface AuthSession {
   subject: string;
@@ -30,6 +33,11 @@ export interface OidcTransaction {
   state: string;
   codeVerifier: string;
   nonce: string;
+}
+
+export interface GoogleOAuthTransaction {
+  state: string;
+  codeVerifier: string;
 }
 
 async function getKey(): Promise<Uint8Array> {
@@ -74,6 +82,23 @@ async function unseal(
   }
 }
 
+/** Encrypts server-side data with the same key used for the app's session cookies. */
+export function encryptServerData(
+  payload: Record<string, unknown>,
+  audience: string,
+  ttlSeconds: number
+): Promise<string> {
+  return seal(payload, audience, ttlSeconds);
+}
+
+/** Returns decrypted server-side data, or undefined when it is invalid or expired. */
+export function decryptServerData(
+  token: string | undefined,
+  audience: string
+): Promise<Record<string, unknown> | undefined> {
+  return unseal(token, audience);
+}
+
 function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
@@ -115,6 +140,38 @@ export async function readOidcTransaction(
 
 export function clearOidcTransactionCookie(response: NextResponse): void {
   response.cookies.set(OIDC_TRANSACTION_COOKIE, "", cookieOptions(0));
+}
+
+export async function setGoogleOAuthTransactionCookie(
+  response: NextResponse,
+  transaction: GoogleOAuthTransaction
+): Promise<void> {
+  response.cookies.set(
+    GOOGLE_OAUTH_TRANSACTION_COOKIE,
+    await seal(
+      { ...transaction },
+      GOOGLE_TRANSACTION_AUDIENCE,
+      GOOGLE_OAUTH_TRANSACTION_TTL_SECONDS
+    ),
+    cookieOptions(GOOGLE_OAUTH_TRANSACTION_TTL_SECONDS)
+  );
+}
+
+export async function readGoogleOAuthTransaction(
+  request: NextRequest
+): Promise<GoogleOAuthTransaction | undefined> {
+  const payload = await unseal(
+    request.cookies.get(GOOGLE_OAUTH_TRANSACTION_COOKIE)?.value,
+    GOOGLE_TRANSACTION_AUDIENCE
+  );
+  const state = asString(payload?.state);
+  const codeVerifier = asString(payload?.codeVerifier);
+
+  return state && codeVerifier ? { state, codeVerifier } : undefined;
+}
+
+export function clearGoogleOAuthTransactionCookie(response: NextResponse): void {
+  response.cookies.set(GOOGLE_OAUTH_TRANSACTION_COOKIE, "", cookieOptions(0));
 }
 
 export async function setSessionCookie(
