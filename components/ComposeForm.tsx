@@ -8,6 +8,7 @@ import EmailPreview from "./EmailPreview";
 import TemplateChooser from "./TemplateChooser";
 import MessageEditor from "./MessageEditor";
 import ScheduledEmails from "./ScheduledEmails";
+import CalendarEventPanel from "./CalendarEventPanel";
 import { deleteSavedTemplate, fetchTemplates, saveTemplate } from "@/lib/storage/api";
 
 const SES_RECIPIENT_LIMIT = 50;
@@ -293,6 +294,9 @@ export default function ComposeForm() {
             .map((email) => personalizedByEmail.get(email.toLowerCase()))
             .filter((recipient): recipient is RecipientRecord => Boolean(recipient))
         : [];
+      // Shared To/Cc recipients should receive one copy of a multi-batch send,
+      // not one copy for every Bcc batch. Do not add them again when retrying.
+      const includeSharedRecipients = i === 0 && !previousRecovery;
 
       if (usesPersonalization && batchRecipients.length !== batch.length) {
         setStatus({
@@ -315,8 +319,8 @@ export default function ComposeForm() {
           headers: { "Content-Type": "application/json" },
           signal: controller.signal,
           body: JSON.stringify({
-            to: toEmails,
-            cc: ccEmails,
+            to: includeSharedRecipients ? toEmails : [],
+            cc: includeSharedRecipients ? ccEmails : [],
             bcc: batch,
             subject,
             content: body,
@@ -605,6 +609,11 @@ export default function ComposeForm() {
   };
 
   const totalRecipients = to.length + cc.length + bcc.length;
+  const calendarRecipients = uniqueEmails(
+    personalizedRecipients.length > 0
+      ? personalizedRecipients.map((recipient) => recipient.email)
+      : [...to, ...cc, ...bcc].map((recipient) => recipient.email)
+  );
 
   if (composeMode === "choice") {
     return (
@@ -689,6 +698,8 @@ export default function ComposeForm() {
               onRemoveBcc={removeTag(setBcc)}
               onListLoad={handleListLoad}
             />
+
+            <CalendarEventPanel recipientEmails={calendarRecipients} />
 
             <div className="border-t border-slate-100" />
 
